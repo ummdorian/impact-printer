@@ -1,0 +1,306 @@
+(() => {
+  const { DOTS, MAX_FRAME, register, h, field, petscii, hex, toBase64, fromBase64 } = ImpactPrinter;
+
+  const checkbox = (label, checked, onchange) =>
+    field(label, h('input', { type: 'checkbox', checked, onchange: e => onchange(e.target.checked) }), true);
+
+  // ---- Text ---------------------------------------------------------------
+
+  register({
+    type: 'text',
+    label: 'Text',
+    hint: 'Lines of characters',
+    create: () => ({ text: 'HELLO WORLD', reverse: false, tall: false }),
+
+    render(el, ctx, host, ui) {
+      const k = el.tall ? 2 : 1;
+      const sx = 24 / ctx.columns / k;
+      const node = h('div', {
+        class: 'el-text' + (ctx.lowercase ? '' : ' upper') + (el.reverse ? ' reverse' : ''),
+        spellcheck: false,
+        oninput: () => ui.update({ text: node.textContent }, { receipt: false, editor: true }),
+      });
+      node.contentEditable = 'plaintext-only';
+      node.textContent = el.text;
+      // Glyphs are a fixed 8 dots tall; column modes only change their width.
+      node.style.fontSize = `calc(var(--font-size) * ${k})`;
+      node.style.lineHeight = `calc(var(--dot) * ${10 * k})`;
+      node.style.width = `${100 / sx}%`;
+      node.style.transform = `scaleX(${sx})`;
+      host.append(node);
+    },
+
+    edit(el, ctx, ui) {
+      const quiet = { receipt: true, editor: false };
+      return [
+        field('Text', h('textarea', {
+          rows: 5,
+          value: el.text,
+          oninput: e => ui.update({ text: e.target.value }, quiet),
+        })),
+        checkbox('Reverse field', el.reverse, v => ui.update({ reverse: v }, quiet)),
+        checkbox('Double height', el.tall, v => ui.update({ tall: v }, quiet)),
+        h('p', { class: 'hint' },
+          `${ctx.columns} columns, ${ctx.lowercase ? 'upper and lower case' : 'upper case only'} at this point. ` +
+          'Add a control code above this block to change either.'),
+      ];
+    },
+
+    encode(el, ctx) {
+      const lines = [];
+      for (const raw of el.text.split('\n')) {
+        const parts = raw.match(new RegExp(`.{1,${ctx.columns}}`, 'gu')) || [''];
+        for (const part of parts) {
+          lines.push([
+            ...(el.tall ? [0x9b] : []),
+            ...(el.reverse ? [0x12] : []),
+            ...petscii(part, ctx.lowercase),
+            ...(el.reverse ? [0x92] : []),
+            0x0d,
+          ]);
+        }
+      }
+      return lines;
+    },
+  });
+
+  // ---- Control code -------------------------------------------------------
+
+  // 154 (bit mapped graphics) is left to the Image element.
+  const CODES = [
+    { code: 8, name: 'Line spacing off (rows join up)' },
+    { code: 10, name: 'Line feed' },
+    { code: 13, name: 'Carriage return' },
+    { code: 15, name: 'Standard character mode' },
+    { code: 16, name: 'Tab to column', param: 'column' },
+    { code: 17, name: 'Upper/lower case set', apply: c => { c.lowercase = true; } },
+    { code: 18, name: 'Reverse field on' },
+    { code: 20, name: 'Back space' },
+    { code: 129, name: '32 column, plus adjustment', apply: c => { c.columns = 32; } },
+    { code: 130, name: '32 column, minus adjustment', apply: c => { c.columns = 32; } },
+    { code: 131, name: '40 column, plus adjustment', apply: c => { c.columns = 40; } },
+    { code: 132, name: '40 column, minus adjustment', apply: c => { c.columns = 40; } },
+    { code: 141, name: 'Shift carriage return' },
+    { code: 145, name: 'Upper case/graphics set', apply: c => { c.lowercase = false; } },
+    { code: 146, name: 'Reverse field off' },
+    { code: 149, name: 'Define custom character', param: 'bytes' },
+    { code: 150, name: 'Print custom character' },
+    { code: 151, name: '24 column', apply: c => { c.columns = 24; } },
+    { code: 152, name: '32 column', apply: c => { c.columns = 32; } },
+    { code: 153, name: '40 column', apply: c => { c.columns = 40; } },
+    { code: 155, name: 'Double height for this line' },
+  ];
+  const codeDef = code => CODES.find(c => c.code === Number(code)) || CODES[0];
+
+  function controlBytes(el) {
+    const def = codeDef(el.code);
+    if (def.param === 'column') {
+      const col = Math.min(99, Math.max(0, Math.trunc(el.column) || 0));
+      return [def.code, ...petscii(String(col).padStart(2, '0'), false)];
+    }
+    if (def.param === 'bytes') {
+      const values = el.bytes.trim().split(/[\s,]+/).map(Number);
+      if (values.length !== 6 || values.some(v => !Number.isInteger(v) || v < 0 || v > 255)) {
+        throw new Error('Define custom character needs six numbers from 0 to 255');
+      }
+      return [def.code, ...values];
+    }
+    return [def.code];
+  }
+
+  register({
+    type: 'control',
+    label: 'Control code',
+    hint: 'Mode, columns, tab',
+    create: () => ({ code: 152, column: 4, bytes: '28 34 65 65 54 34' }),
+
+    render(el, ctx, host) {
+      const def = codeDef(el.code);
+      def.apply?.(ctx);
+      const extra = def.param === 'column' ? ` ${el.column}` : '';
+      host.append(h('span', { class: 'el-pill' }, `CHR$(${def.code}) ${def.name}${extra}`));
+    },
+
+    edit(el, ctx, ui) {
+      const def = codeDef(el.code);
+      const nodes = [
+        field('Code', h('select', {
+          onchange: e => ui.update({ code: Number(e.target.value) }, { receipt: true, editor: true }),
+        }, ...CODES.map(c => h('option', { value: c.code, selected: c.code === def.code }, `${c.code}  ${c.name}`)))),
+      ];
+      const quiet = { receipt: true, editor: false };
+      if (def.param === 'column') {
+        nodes.push(field('Column', h('input', {
+          type: 'number', min: 0, max: 39, value: el.column,
+          oninput: e => ui.update({ column: Number(e.target.value) }, quiet),
+        })));
+      }
+      if (def.param === 'bytes') {
+        nodes.push(field('Six column values, decimal, bit 0 = top row', h('input', {
+          type: 'text', value: el.bytes,
+          oninput: e => ui.update({ bytes: e.target.value }, quiet),
+        })));
+      }
+      nodes.push(h('p', { class: 'hint' }, 'Does not print by itself. Shown on the receipt as a marker only.'));
+      return nodes;
+    },
+
+    encode(el, ctx) {
+      codeDef(el.code).apply?.(ctx);
+      return [controlBytes(el)];
+    },
+  });
+
+  // ---- Paper feed ---------------------------------------------------------
+
+  register({
+    type: 'feed',
+    label: 'Paper feed',
+    hint: 'Blank lines',
+    create: () => ({ lines: 3 }),
+
+    render(el, ctx, host) {
+      const node = h('div', { class: 'el-feed' }, `feed × ${el.lines}`);
+      node.style.height = `calc(var(--dot) * ${10 * el.lines})`;
+      host.append(node);
+    },
+
+    edit(el, ctx, ui) {
+      return [field('Blank lines', h('input', {
+        type: 'number', min: 1, max: 40, value: el.lines,
+        oninput: e => ui.update(
+          { lines: Math.min(40, Math.max(1, Math.trunc(e.target.value) || 1)) },
+          { receipt: true, editor: false }),
+      }))];
+    },
+
+    encode: el => Array.from({ length: el.lines }, () => [0x0d]),
+  });
+
+  // ---- Image --------------------------------------------------------------
+
+  const ROW_BYTES = DOTS / 8;
+
+  // Returns one 18-byte row per dot line, bit 7 = leftmost dot.
+  function rasterize(el) {
+    const gray = Float32Array.from(fromBase64(el.gray));
+    if (el.invert) for (let i = 0; i < gray.length; i++) gray[i] = 255 - gray[i];
+    const rows = [];
+    for (let y = 0; y < el.height; y++) {
+      const row = new Uint8Array(ROW_BYTES);
+      for (let x = 0; x < DOTS; x++) {
+        const i = y * DOTS + x;
+        const dark = gray[i] < el.threshold;
+        if (dark) row[x >> 3] |= 0x80 >> (x & 7);
+        if (el.dither) {
+          const err = gray[i] - (dark ? 0 : 255);
+          if (x < DOTS - 1) gray[i + 1] += err * 7 / 16;
+          if (x > 0) gray[i + DOTS - 1] += err * 3 / 16;
+          gray[i + DOTS] += err * 5 / 16;
+          if (x < DOTS - 1) gray[i + DOTS + 1] += err / 16;
+        }
+      }
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  async function loadGray(file) {
+    const bitmap = await createImageBitmap(file);
+    const height = Math.max(1, Math.min(1200, Math.round(bitmap.height * DOTS / bitmap.width)));
+    const canvas = h('canvas', { width: DOTS, height });
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, DOTS, height);
+    g.drawImage(bitmap, 0, 0, DOTS, height);
+    const rgba = g.getImageData(0, 0, DOTS, height).data;
+    const gray = new Uint8Array(DOTS * height);
+    for (let i = 0; i < gray.length; i++) {
+      gray[i] = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2];
+    }
+    return { gray: toBase64(gray), height };
+  }
+
+  register({
+    type: 'image',
+    label: 'Image',
+    hint: '144 dot bitmap',
+    create: () => ({ gray: '', height: 0, threshold: 128, dither: true, invert: false }),
+
+    render(el, ctx, host) {
+      const box = h('div', { class: 'el-image' });
+      if (!el.gray) {
+        box.append(h('div', { class: 'placeholder' }, 'No image chosen'));
+      } else {
+        const canvas = h('canvas', { width: DOTS, height: el.height });
+        const g = canvas.getContext('2d');
+        const ink = getComputedStyle(document.documentElement).getPropertyValue('--ink');
+        g.fillStyle = ink;
+        rasterize(el).forEach((row, y) => {
+          for (let x = 0; x < DOTS; x++) {
+            if (row[x >> 3] & (0x80 >> (x & 7))) g.fillRect(x, y, 1, 1);
+          }
+        });
+        box.append(canvas);
+      }
+      host.append(box);
+    },
+
+    edit(el, ctx, ui) {
+      const quiet = { receipt: true, editor: false };
+      return [
+        field('Picture file', h('input', {
+          type: 'file', accept: 'image/*',
+          onchange: async e => {
+            const file = e.target.files[0];
+            if (file) ui.update(await loadGray(file), { receipt: true, editor: true });
+          },
+        })),
+        field('Threshold', h('input', {
+          type: 'range', min: 1, max: 255, value: el.threshold,
+          oninput: e => ui.update({ threshold: Number(e.target.value) }, quiet),
+        })),
+        checkbox('Dither', el.dither, v => ui.update({ dither: v }, quiet)),
+        checkbox('Invert', el.invert, v => ui.update({ invert: v }, quiet)),
+        h('p', { class: 'hint' }, el.gray
+          ? `${DOTS} × ${el.height} dots, sent as ${el.height} bit mapped lines.`
+          : `Scaled to the full ${DOTS} dot width.`),
+      ];
+    },
+
+    encode: el => (el.gray ? rasterize(el).map(row => [0x9a, ...row]) : []),
+  });
+
+  // ---- Raw bytes ----------------------------------------------------------
+
+  function parseHex(text) {
+    const tokens = text.trim().split(/[\s,]+/).filter(Boolean);
+    return tokens.map(t => {
+      if (!/^[0-9a-f]{1,2}$/i.test(t)) throw new Error(`Raw bytes: "${t}" is not a hex byte`);
+      return parseInt(t, 16);
+    });
+  }
+
+  register({
+    type: 'raw',
+    label: 'Raw bytes',
+    hint: 'Hex, for experiments',
+    create: () => ({ hex: '0E' }),
+
+    render(el, ctx, host) {
+      host.append(h('span', { class: 'el-pill' }, `RAW ${el.hex || '(empty)'}`));
+    },
+
+    edit(el, ctx, ui) {
+      return [
+        field('Hex bytes, separated by spaces', h('textarea', {
+          rows: 3, value: el.hex,
+          oninput: e => ui.update({ hex: e.target.value }, { receipt: true, editor: false }),
+        })),
+        h('p', { class: 'hint' }, `Sent exactly as written, up to ${MAX_FRAME} bytes. Add 0D to print the line.`),
+      ];
+    },
+
+    encode: el => [parseHex(el.hex)],
+  });
+})();
