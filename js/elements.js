@@ -4,29 +4,35 @@
   const checkbox = (label, checked, onchange) =>
     field(label, h('input', { type: 'checkbox', checked, onchange: e => onchange(e.target.checked) }), true);
 
+  // Glyphs are a fixed 8 dots tall; column modes only change their width.
+  function fitLine(node, ctx, k = 1) {
+    const sx = 24 / ctx.columns / k;
+    node.style.fontSize = `calc(var(--font-size) * ${k})`;
+    node.style.lineHeight = `calc(var(--dot) * ${10 * k})`;
+    node.style.width = `${100 / sx}%`;
+    node.style.transform = `scaleX(${sx})`;
+  }
+
   // ---- Text ---------------------------------------------------------------
+
+  // Saved receipts from before the option existed count as mixed.
+  const isMixed = el => el.mixed !== false;
 
   register({
     type: 'text',
     label: 'Text',
     hint: 'Lines of characters',
-    create: () => ({ text: 'HELLO WORLD', reverse: false, tall: false }),
+    create: () => ({ text: 'Hello world', mixed: true, reverse: false, tall: false }),
 
     render(el, ctx, host, ui) {
-      const k = el.tall ? 2 : 1;
-      const sx = 24 / ctx.columns / k;
       const node = h('div', {
-        class: 'el-text' + (ctx.lowercase ? '' : ' upper') + (el.reverse ? ' reverse' : ''),
+        class: 'el-text' + (isMixed(el) || ctx.lowercase ? '' : ' upper') + (el.reverse ? ' reverse' : ''),
         spellcheck: false,
         oninput: () => ui.update({ text: node.textContent }, { receipt: false, editor: true }),
       });
       node.contentEditable = 'plaintext-only';
       node.textContent = el.text;
-      // Glyphs are a fixed 8 dots tall; column modes only change their width.
-      node.style.fontSize = `calc(var(--font-size) * ${k})`;
-      node.style.lineHeight = `calc(var(--dot) * ${10 * k})`;
-      node.style.width = `${100 / sx}%`;
-      node.style.transform = `scaleX(${sx})`;
+      fitLine(node, ctx, el.tall ? 2 : 1);
       host.append(node);
     },
 
@@ -38,28 +44,143 @@
           value: el.text,
           oninput: e => ui.update({ text: e.target.value }, quiet),
         })),
+        checkbox('Upper and lower case', isMixed(el), v => ui.update({ mixed: v }, quiet)),
         checkbox('Reverse field', el.reverse, v => ui.update({ reverse: v }, quiet)),
         checkbox('Double height', el.tall, v => ui.update({ tall: v }, quiet)),
         h('p', { class: 'hint' },
-          `${ctx.columns} columns, ${ctx.lowercase ? 'upper and lower case' : 'upper case only'} at this point. ` +
-          'Add a control code above this block to change either.'),
+          `${ctx.columns} columns at this point. Add a control code above this block to change it.`),
       ];
     },
 
     encode(el, ctx) {
       const lines = [];
+      const switched = isMixed(el) && !ctx.lowercase;
+      const lowercase = isMixed(el) || ctx.lowercase;
       for (const raw of el.text.split('\n')) {
         const parts = raw.match(new RegExp(`.{1,${ctx.columns}}`, 'gu')) || [''];
         for (const part of parts) {
           lines.push([
             ...(el.tall ? [0x9b] : []),
+            ...(switched ? [0x11] : []),
             ...(el.reverse ? [0x12] : []),
-            ...petscii(part, ctx.lowercase),
+            ...petscii(part, lowercase),
             ...(el.reverse ? [0x92] : []),
             0x0d,
           ]);
         }
       }
+      if (switched) lines.push([0x91]);
+      return lines;
+    },
+  });
+
+  // ---- Grocery list -------------------------------------------------------
+
+  // Codes are from the upper case/graphics set; the manual's chart has no hollow square.
+  const SHAPES = {
+    square: { label: 'Square', glyph: '\u25a0', bytes: [0x12, 0x20, 0x92] },
+    circle: { label: 'Circle', glyph: '\u25cb', bytes: [0xd7] },
+    triangle: { label: 'Triangle', glyph: '\u25e4', bytes: [0xa9] },
+  };
+  const shapeOf = item => SHAPES[item.shape] || SHAPES.square;
+
+  let dragged = null;
+
+  function groceryRow(el, index, ui) {
+    const item = el.items[index];
+    const redraw = { receipt: true, editor: true };
+    const quiet = { receipt: true, editor: false };
+    const row = h('div', {
+      class: 'grocery-row',
+      ondragover: e => {
+        if (dragged?.el !== el) return;
+        e.preventDefault();
+        const box = row.getBoundingClientRect();
+        row.dataset.drop = e.clientY < box.top + box.height / 2 ? 'before' : 'after';
+      },
+      ondragleave: () => { delete row.dataset.drop; },
+      ondrop: e => {
+        if (dragged?.el !== el) return;
+        e.preventDefault();
+        const items = el.items.slice();
+        const [moved] = items.splice(dragged.index, 1);
+        let to = index + (row.dataset.drop === 'after' ? 1 : 0);
+        if (dragged.index < to) to--;
+        items.splice(to, 0, moved);
+        dragged = null;
+        ui.update({ items }, redraw);
+      },
+    },
+      h('span', {
+        class: 'grip', draggable: true, title: 'Drag to reorder',
+        ondragstart: e => {
+          dragged = { el, index };
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', item.text);
+          e.dataTransfer.setDragImage(row, 10, 10);
+        },
+        ondragend: () => { dragged = null; },
+      }, '\u2807'),
+      h('select', {
+        'aria-label': 'Shape',
+        onchange: e => { item.shape = e.target.value; ui.update({}, quiet); },
+      }, ...Object.entries(SHAPES).map(([key, shape]) =>
+        h('option', { value: key, selected: shape === shapeOf(item) }, `${shape.glyph} ${shape.label}`))),
+      h('input', {
+        type: 'text', value: item.text, placeholder: 'Item', 'aria-label': 'Item',
+        oninput: e => { item.text = e.target.value; ui.update({}, quiet); },
+      }),
+      h('button', {
+        type: 'button', title: 'Remove item',
+        onclick: () => ui.update({ items: el.items.filter(other => other !== item) }, redraw),
+      }, '\u00d7'));
+    return row;
+  }
+
+  register({
+    type: 'grocery',
+    label: 'Grocery list',
+    hint: 'Items with a shape',
+    create: () => ({ items: [{ shape: 'square', text: 'MILK' }, { shape: 'square', text: 'EGGS' }] }),
+
+    render(el, ctx, host) {
+      for (const item of el.items) {
+        const node = h('div', { class: 'el-text upper' }, `${shapeOf(item).glyph} ${item.text}`);
+        fitLine(node, ctx);
+        host.append(node);
+      }
+      if (!el.items.length) host.append(h('span', { class: 'el-pill' }, 'Empty grocery list'));
+    },
+
+    edit(el, ctx, ui) {
+      return [
+        h('div', { class: 'grocery' }, ...el.items.map((item, index) => groceryRow(el, index, ui))),
+        h('button', {
+          type: 'button',
+          onclick: () => {
+            const last = el.items[el.items.length - 1];
+            ui.update({ items: [...el.items, { shape: last ? last.shape : 'square', text: '' }] },
+              { receipt: true, editor: true });
+          },
+        }, 'Add item'),
+        h('p', { class: 'hint' }, 'Prints in upper case, because the shapes only exist in that character set.'),
+      ];
+    },
+
+    encode(el, ctx) {
+      const width = ctx.columns - 2;
+      const lines = [];
+      for (const item of el.items) {
+        const parts = item.text.match(new RegExp(`.{1,${width}}`, 'gu')) || [''];
+        parts.forEach((part, n) => lines.push([
+          ...(ctx.lowercase ? [0x91] : []),
+          ...(n ? [0x20] : shapeOf(item).bytes),
+          0x20,
+          ...petscii(part, false),
+          0x0d,
+        ]));
+      }
+      if (ctx.lowercase && lines.length) lines.push([0x11]);
       return lines;
     },
   });

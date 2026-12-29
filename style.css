@@ -193,6 +193,21 @@ button.danger { border-color: var(--error); color: var(--error); }
   color: var(--muted);
 }
 
+.grocery { margin-bottom: 10px; }
+.grocery-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  border: 2px solid transparent;
+  border-width: 2px 0;
+}
+.grocery-row[data-drop="before"] { border-top-color: var(--accent); }
+.grocery-row[data-drop="after"] { border-bottom-color: var(--accent); }
+.grocery-row select { width: auto; flex: none; }
+.grocery-row button { flex: none; padding: 3px 9px; }
+.grip { cursor: grab; color: var(--muted); padding: 0 2px; user-select: none; }
+
 .editor-head {
   display: flex;
   align-items: center;
