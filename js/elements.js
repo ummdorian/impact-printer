@@ -25,15 +25,19 @@
     create: () => ({ text: 'Hello world', mixed: true, reverse: false, tall: false }),
 
     render(el, ctx, host, ui) {
-      const node = h('div', {
-        class: 'el-text' + (isMixed(el) || ctx.lowercase ? '' : ' upper') + (el.reverse ? ' reverse' : ''),
+      const node = h('span', {
+        class: el.reverse ? 'reverse' : '',
         spellcheck: false,
         oninput: () => ui.update({ text: node.textContent }, { receipt: false, editor: true }),
       });
       node.contentEditable = 'plaintext-only';
       node.textContent = el.text;
-      fitLine(node, ctx, el.tall ? 2 : 1);
-      host.append(node);
+      const box = h('div', {
+        class: 'el-text' + (isMixed(el) || ctx.lowercase ? '' : ' upper'),
+        onclick: e => { if (e.target === box) node.focus(); },
+      }, node);
+      fitLine(box, ctx, el.tall ? 2 : 1);
+      host.append(box);
     },
 
     edit(el, ctx, ui) {

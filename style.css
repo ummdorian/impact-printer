@@ -84,13 +84,13 @@ body {
   white-space: pre-wrap;
   word-break: break-all;
   transform-origin: 0 0;
-  outline: none;
   cursor: text;
   min-height: calc(var(--dot) * 10);
 }
+.el-text > span { outline: none; }
 .el-text.upper { text-transform: uppercase; }
-.el-text.reverse { background: var(--ink); color: var(--paper); }
-.el-text:empty::before { content: "type here"; opacity: 0.35; }
+.el-text > .reverse { background: var(--ink); color: var(--paper); }
+.el-text > span:empty::before { content: "type here"; opacity: 0.35; }
 
 .el-pill {
   display: inline-block;
