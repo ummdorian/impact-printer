@@ -89,7 +89,12 @@ body {
 }
 .el-text > span { outline: none; }
 .el-text.upper { text-transform: uppercase; }
-.el-text > .reverse { background: var(--ink); color: var(--paper); }
+.el-text > .reverse {
+  background: var(--ink);
+  color: var(--paper);
+  /* Printer's reversed cell has no margin above or below the letters. */
+  text-box: trim-both cap alphabetic;
+}
 .el-text > span:empty::before { content: "type here"; opacity: 0.35; }
 
 .el-pill {
