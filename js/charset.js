@@ -25,10 +25,9 @@ ImpactPrinter.charset = (() => {
   const ONE = code => ({ 1: code });
   // Not in the printer's set: sent as another character in reverse field.
   const REV = code => ({ rev: code });
-  const EXTRA = true;
 
-  // [character, name, codes by set, dots, extra]. Extras are offset variants
-  // of other entries; variants that look identical at 6 x 8 are left out.
+  // [character, name, codes by set, dots]. Printer variants that look identical
+  // to another entry at 6 x 8 are left out.
   const TABLE = [
     ['\u00a3', 'Pound', BOTH(0x5c), rows('.##...', '#..#..', '#.....', '###...', '#.....', '#.....', '#####.')],
     ['\u2191', 'Up arrow', BOTH(0x5e), rows('..#...', '.###..', '#.#.#.', '..#...', '..#...', '..#...', '..#...')],
@@ -89,18 +88,18 @@ ImpactPrinter.charset = (() => {
     ['\u2597', 'Quarter, bottom right', BOTH(0xac), draw((x, y) => x >= 3 && y >= 4)],
     ['\u259a', 'Quarters, diagonal', BOTH(0xbf), draw((x, y) => (x < 3) === (y < 4))],
 
-    ['\u23ba', 'Line across, row 2', ONE(0xc5), draw((x, y) => y === 1), EXTRA],
-    ['\u23bb', 'Line across, row 3', ONE(0xc4), draw((x, y) => y === 2), EXTRA],
-    ['\u23bc', 'Line across, row 6', ONE(0xc6), draw((x, y) => y === 5), EXTRA],
-    ['\u23bd', 'Line across, row 7', ONE(0xd2), draw((x, y) => y === 6), EXTRA],
-    ['\u23b8', 'Line down, column 2', ONE(0xd4), draw(x => x === 1), EXTRA],
-    ['\u254e', 'Line down, column 3', ONE(0xc2), draw(x => x === 2), EXTRA],
-    ['\u23b9', 'Line down, column 5', ONE(0xc8), draw(x => x === 4), EXTRA],
-    ['\u{1fb87}', 'Right quarter', BOTH(0xaa), draw(x => x >= 4), EXTRA],
-    ['\u{1fb82}', 'Top quarter', BOTH(0xb7), draw((x, y) => y < 2), EXTRA],
-    ['\u{1fb83}', 'Top three eighths', BOTH(0xb8), draw((x, y) => y < 3), EXTRA],
-    ['\u{1fb8c}', 'Checker, left half', ONE(0xdc), draw((x, y) => x < 3 && (x + y) % 2 === 0), EXTRA],
-    ['\u{1fb8f}', 'Checker, bottom half', BOTH(0xa8), draw((x, y) => y >= 4 && (x + y) % 2 === 0), EXTRA],
+    ['\u23ba', 'Line across, row 2', ONE(0xc5), draw((x, y) => y === 1)],
+    ['\u23bb', 'Line across, row 3', ONE(0xc4), draw((x, y) => y === 2)],
+    ['\u23bc', 'Line across, row 6', ONE(0xc6), draw((x, y) => y === 5)],
+    ['\u23bd', 'Line across, row 7', ONE(0xd2), draw((x, y) => y === 6)],
+    ['\u23b8', 'Line down, column 2', ONE(0xd4), draw(x => x === 1)],
+    ['\u254e', 'Line down, column 3', ONE(0xc2), draw(x => x === 2)],
+    ['\u23b9', 'Line down, column 5', ONE(0xc8), draw(x => x === 4)],
+    ['\u{1fb87}', 'Right quarter', BOTH(0xaa), draw(x => x >= 4)],
+    ['\u{1fb82}', 'Top quarter', BOTH(0xb7), draw((x, y) => y < 2)],
+    ['\u{1fb83}', 'Top three eighths', BOTH(0xb8), draw((x, y) => y < 3)],
+    ['\u{1fb8c}', 'Checker, left half', ONE(0xdc), draw((x, y) => x < 3 && (x + y) % 2 === 0)],
+    ['\u{1fb8f}', 'Checker, bottom half', BOTH(0xa8), draw((x, y) => y >= 4 && (x + y) % 2 === 0)],
   ];
 
   const specials = new Map(TABLE.map(([ch, name, codes, cols]) => [ch, { ch, name, codes, cols }]));
@@ -144,7 +143,6 @@ ImpactPrinter.charset = (() => {
 
   return {
     W, H, SET_CODE, specials, encodeLine,
-    palette: TABLE.filter(row => !row[4]).map(row => row[0]),
-    extras: TABLE.filter(row => row[4]).map(row => row[0]),
+    palette: TABLE.map(row => row[0]),
   };
 })();

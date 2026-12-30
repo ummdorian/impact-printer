@@ -127,7 +127,7 @@
   const baseSet = ctx => (ctx.lowercase ? 2 : 1);
 
   // Lines of text as byte arrays, each ending in a carriage return.
-  function encodeLines(lines, ctx, { tall = false, reverse = false } = {}) {
+  function encodeLines(lines, ctx, { tall = false, reverse = false, center = false } = {}) {
     const out = [];
     let set = baseSet(ctx);
     for (const text of lines) {
@@ -135,6 +135,8 @@
       set = line.set;
       out.push([
         ...(tall ? [0x9b] : []),
+        // Padding stays outside reverse field so only the text is inverted.
+        ...(center ? centerPad(text, ctx.columns) : []),
         ...(reverse ? [0x12] : []),
         ...line.bytes,
         ...(reverse ? [0x92] : []),
@@ -144,6 +146,9 @@
     if (set !== baseSet(ctx)) out.push([charset.SET_CODE[baseSet(ctx)]]);
     return out;
   }
+
+  const length = text => [...text].length;
+  const centerPad = (text, width) => Array(Math.max(0, Math.floor((width - length(text)) / 2))).fill(0x20);
 
   const wrap = (text, width) => text.match(new RegExp(`.{1,${width}}`, 'gu')) || [''];
 
@@ -169,12 +174,9 @@
     ui.update({ text: area.value }, { receipt: true, editor: false });
   }
 
-  let showExtras = false;
-
   function charPalette(el, ctx, area, ui) {
-    const shown = [...charset.palette, ...(showExtras ? charset.extras : []), CUSTOM_MARK];
     return h('div', { class: 'char-palette', role: 'group', 'aria-label': 'Insert character' },
-      ...shown.map(ch => {
+      ...[...charset.palette, CUSTOM_MARK].map(ch => {
         const img = charImage(ch, ctx);
         const name = ch === CUSTOM_MARK ? 'Custom character' : charset.specials.get(ch).name;
         return h('button', {
@@ -190,7 +192,7 @@
     type: 'text',
     label: 'Text',
     hint: 'Lines of characters',
-    create: () => ({ text: 'Hello world', reverse: false, tall: false }),
+    create: () => ({ text: 'Hello world', center: false, reverse: false, tall: false }),
 
     // "mixed: false" used to mean print in capitals.
     migrate(el) {
@@ -207,7 +209,7 @@
       node.contentEditable = 'plaintext-only';
       fillText(node, el.text, ctx);
       const box = h('div', {
-        class: 'el-text',
+        class: 'el-text' + (el.center ? ' centered' : ''),
         onclick: e => { if (e.target === box) node.focus(); },
       }, node);
       fitLine(box, ctx, el.tall ? 2 : 1);
@@ -225,14 +227,8 @@
         field('Text', area),
         h('p', { class: 'field-label' }, 'Insert character'),
         charPalette(el, ctx, area, ui),
-        h('button', {
-          type: 'button', class: 'more-chars', 'aria-expanded': showExtras,
-          onclick: () => {
-            showExtras = !showExtras;
-            ui.update({}, { receipt: false, editor: true });
-          },
-        }, showExtras ? 'Hide line and block variants' : 'Show line and block variants'),
         el.text.includes(CUSTOM_MARK) && !ctx.custom ? missingNote() : null,
+        checkbox('Centre', el.center, v => ui.update({ center: v }, quiet)),
         checkbox('Reverse field', el.reverse, v => ui.update({ reverse: v }, quiet)),
         checkbox('Double height', el.tall, v => ui.update({ tall: v }, quiet)),
         h('p', { class: 'hint' },
@@ -247,12 +243,120 @@
     },
   });
 
+  // ---- Heading ------------------------------------------------------------
+
+  // Eight characters: top left, top, top right, left, right, bottom left, bottom, bottom right.
+  const BORDERS = {
+    line: ['Line', '\u250c\u2500\u2510\u2502\u2502\u2514\u2500\u2518'],
+    round: ['Rounded', '\u256d\u2500\u256e\u2502\u2502\u2570\u2500\u256f'],
+    frame: ['Frame', '\u231c\u2594\u231d\u258f\u2595\u231e\u2581\u231f'],
+    heavy: ['Heavy', '\u2597\u2584\u2596\u2590\u258c\u259d\u2580\u2598'],
+    checker: ['Checker', '\u2592'.repeat(8)],
+    diamonds: ['Diamonds', '\u2666'.repeat(8)],
+    stars: ['Stars', '*'.repeat(8)],
+  };
+
+  // Rows of { left, body, right, text } where text rows carry the heading itself.
+  function headingRows(el, ctx) {
+    const [tl, t, tr, l, r, bl, b, br] = (BORDERS[el.border] || BORDERS.line)[1];
+    const lines = el.text.split('\n').flatMap(raw => wrap(raw, Math.max(1, ctx.columns - 4)));
+    const width = Math.max(...lines.map(length));
+    const pad = el.center ? ' '.repeat(Math.max(0, Math.floor((ctx.columns - width - 4) / 2))) : '';
+    const middle = lines.map(text => {
+      const before = Math.floor((width - length(text)) / 2);
+      const body = ' '.repeat(before + 1) + text + ' '.repeat(width - length(text) - before + 1);
+      return { left: pad + l, body, right: r, text: true };
+    });
+    return [
+      { left: pad + tl, body: t.repeat(width + 2), right: tr },
+      ...middle,
+      { left: pad + bl, body: b.repeat(width + 2), right: br },
+    ];
+  }
+
+  register({
+    type: 'heading',
+    label: 'Heading',
+    hint: 'Text in a box',
+    create: () => ({ text: 'Heading', border: 'line', center: true, reverse: false, tall: false, join: true }),
+
+    render(el, ctx, host) {
+      const rows = headingRows(el, ctx);
+      rows.forEach((row, i) => {
+        const k = row.text && el.tall ? 2 : 1;
+        const node = h('div', { class: 'el-text boxed' });
+        const body = h('span', { class: row.text && el.reverse ? 'reverse' : '' });
+        fillText(node, row.left, ctx);
+        fillText(body, row.body, ctx);
+        node.append(body);
+        fillText(node, row.right, ctx);
+        fitLine(node, ctx, k);
+        if (el.join && i < rows.length - 1) {
+          node.classList.add('joined');
+          node.style.lineHeight = `calc(var(--dot) * ${8 * k})`;
+        }
+        host.append(node);
+      });
+    },
+
+    edit(el, ctx, ui) {
+      const quiet = { receipt: true, editor: false };
+      const area = h('textarea', {
+        rows: 2,
+        value: el.text,
+        oninput: () => ui.update({ text: area.value }, quiet),
+      });
+      return [
+        field('Text', area),
+        h('p', { class: 'field-label' }, 'Insert character'),
+        charPalette(el, ctx, area, ui),
+        el.text.includes(CUSTOM_MARK) && !ctx.custom ? missingNote() : null,
+        field('Border', h('select', {
+          onchange: e => ui.update({ border: e.target.value }, quiet),
+        }, ...Object.entries(BORDERS).map(([key, [label, chars]]) =>
+          h('option', { value: key, selected: key === (el.border in BORDERS ? el.border : 'line') },
+            `${label}  ${chars[0]}${chars[1]}${chars[2]}`)))),
+        checkbox('Centre', el.center, v => ui.update({ center: v }, quiet)),
+        checkbox('Reverse field', el.reverse, v => ui.update({ reverse: v }, quiet)),
+        checkbox('Double height', el.tall, v => ui.update({ tall: v }, quiet)),
+        checkbox('Close the gaps between rows', el.join, v => ui.update({ join: v }, quiet)),
+      ];
+    },
+
+    encode(el, ctx) {
+      const rows = headingRows(el, ctx);
+      const base = baseSet(ctx);
+      let set = base;
+      const part = (text, reversed) => {
+        const line = charset.encodeLine(text, base, reversed);
+        set = line.set;
+        return line.bytes;
+      };
+      const out = rows.map((row, i) => [
+        // 8 removes the gap under a line; 15 restores it for the last one.
+        ...(el.join && i < rows.length - 1 ? [0x08] : []),
+        ...(el.join && i === rows.length - 1 ? [0x0f] : []),
+        ...(row.text && el.tall ? [0x9b] : []),
+        ...(row.text && el.reverse
+          ? [...part(row.left), 0x12, ...part(row.body, true), 0x92, ...part(row.right)]
+          : part(row.left + row.body + row.right)),
+        0x0d,
+      ]);
+      if (set !== base) out.push([charset.SET_CODE[base]]);
+      return out;
+    },
+  });
+
   // ---- Grocery list -------------------------------------------------------
 
   const SHAPES = {
     square: { label: 'Square', glyph: '\u2588' },
     circle: { label: 'Circle', glyph: '\u25cb' },
     triangle: { label: 'Triangle', glyph: '\u25e4' },
+    heart: { label: 'Heart', glyph: '\u2665' },
+    diamond: { label: 'Diamond', glyph: '\u2666' },
+    spade: { label: 'Spade', glyph: '\u2660' },
+    club: { label: 'Club', glyph: '\u2663' },
     custom: { label: 'Custom', glyph: CUSTOM_MARK },
   };
   const shapeOf = item => SHAPES[item.shape] || SHAPES.square;

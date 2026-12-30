@@ -87,7 +87,10 @@ body {
   cursor: text;
   min-height: calc(var(--dot) * 10);
 }
+.el-text.centered { text-align: center; }
 .el-text > span { outline: none; }
+.el-text.joined { min-height: 0; }
+.el-text.boxed .glyph { vertical-align: top; }
 .el-text > .reverse {
   background: var(--ink);
   color: var(--paper);
@@ -228,8 +231,7 @@ button.danger { border-color: var(--error); color: var(--error); }
 .el-text > .reverse .glyph { filter: brightness(0) invert(1); }
 .el-pill .glyph { width: 9px; height: 12px; vertical-align: -2px; }
 .field-label { font-size: 13px; color: var(--muted); margin: 0 0 4px; }
-.char-palette { display: grid; grid-template-columns: repeat(auto-fill, 32px); gap: 4px; margin-bottom: 8px; }
-.more-chars { display: block; margin-bottom: 12px; padding: 3px 9px; font-size: 13px; }
+.char-palette { display: grid; grid-template-columns: repeat(auto-fill, 32px); gap: 4px; margin-bottom: 12px; }
 .char-palette button { padding: 5px 0; line-height: 0; }
 .char-palette .glyph { width: 15px; height: 20px; vertical-align: top; }
 .hint.warn { color: var(--error); }
