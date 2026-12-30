@@ -92,8 +92,9 @@ body {
 .el-text > .reverse {
   background: var(--ink);
   color: var(--paper);
-  /* Printer's reversed cell has no margin above or below the letters. */
+  /* Printer's reversed cell is 8 dots: 7 of letter, 1 below the baseline. */
   text-box: trim-both cap alphabetic;
+  padding-bottom: calc(1ch / 6);
 }
 .el-text > span:empty::before { content: "type here"; opacity: 0.35; }
 
@@ -221,7 +222,7 @@ button.danger { border-color: var(--error); color: var(--error); }
 .glyph {
   width: 1ch;
   height: calc(1ch * 8 / 6);
-  vertical-align: -0.12em;
+  vertical-align: calc(1ch / -6);
   image-rendering: pixelated;
 }
 .glyph.missing { opacity: 0.45; }
