@@ -2,6 +2,8 @@
   const { types, newContext, h, encode, pack, hex, link } = ImpactPrinter;
 
   const STORAGE_KEY = 'impact-printer-receipt';
+  const TEMPLATES_KEY = 'impact-printer-templates';
+  const FILE_FORMAT = 'impact-printer-template';
   const REPLIES = {
     N: 'Printer did not answer. Is it switched on?',
     E: 'Bus error while sending to the printer.',
@@ -17,6 +19,7 @@
   let selectedId = null;
   let contexts = new Map();
   let printing = false;
+  let lastTemplate = '';
   let nextId = elements.reduce((max, el) => Math.max(max, el.id), 0) + 1;
 
   function load() {
@@ -195,6 +198,136 @@
     syncButtons();
   }
 
+  function readTemplates() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(TEMPLATES_KEY));
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) return saved;
+    } catch (e) {}
+    return {};
+  }
+
+  function writeTemplates(templates) {
+    try {
+      localStorage.setItem(TEMPLATES_KEY, JSON.stringify(templates));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function replaceElements(list) {
+    if (!Array.isArray(list)) throw new Error('That file is not a receipt template.');
+    elements = structuredClone(list).filter(el => el && types.has(el.type));
+    elements.forEach((el, i) => { el.id = i + 1; });
+    nextId = elements.length + 1;
+    selectedId = null;
+    redraw();
+  }
+
+  function openDialog(title, ...body) {
+    const dialog = $('templates');
+    dialog.replaceChildren(
+      h('h2', {}, title),
+      ...body,
+      h('div', { class: 'dialog-foot' },
+        h('button', { type: 'button', onclick: () => dialog.close() }, 'Close')));
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function saveTemplateDialog() {
+    const note = h('p', { class: 'hint', role: 'status' });
+    const name = h('input', { type: 'text', value: lastTemplate, placeholder: 'Template name' });
+    const named = () => {
+      const value = name.value.trim();
+      if (!value) note.textContent = 'Give the template a name first.';
+      return value;
+    };
+    openDialog('Save template',
+      ImpactPrinter.field('Name', name),
+      h('div', { class: 'dialog-actions' },
+        h('button', {
+          type: 'button', class: 'primary',
+          onclick: () => {
+            const value = named();
+            if (!value) return;
+            const templates = readTemplates();
+            const replaced = value in templates;
+            templates[value] = elements;
+            if (!writeTemplates(templates)) {
+              note.textContent = 'This browser has no room left for it. Download it as a file instead.';
+              return;
+            }
+            lastTemplate = value;
+            note.textContent = replaced ? `Replaced "${value}".` : `Saved "${value}" in this browser.`;
+          },
+        }, 'Save in this browser'),
+        h('button', {
+          type: 'button',
+          onclick: () => {
+            const value = named();
+            if (!value) return;
+            const data = JSON.stringify({ format: FILE_FORMAT, version: 1, name: value, elements });
+            const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+            h('a', { href: url, download: `${value}.receipt.json` }).click();
+            URL.revokeObjectURL(url);
+            lastTemplate = value;
+          },
+        }, 'Download as file')),
+      note);
+    name.select();
+  }
+
+  function loadTemplateDialog() {
+    const dialog = $('templates');
+    const note = h('p', { class: 'hint', role: 'status' });
+    const use = (name, list) => {
+      try {
+        replaceElements(list);
+      } catch (e) {
+        note.textContent = e.message;
+        return;
+      }
+      lastTemplate = name;
+      dialog.close();
+      status(`Loaded "${name}".`);
+    };
+    const templates = readTemplates();
+    const names = Object.keys(templates).sort((a, b) => a.localeCompare(b));
+    const rows = names.map(name => h('li', {},
+      h('span', {}, name),
+      h('button', { type: 'button', onclick: () => use(name, templates[name]) }, 'Load'),
+      h('button', {
+        type: 'button', class: 'danger',
+        onclick: () => {
+          if (!confirm(`Delete the template "${name}"?`)) return;
+          const rest = readTemplates();
+          delete rest[name];
+          writeTemplates(rest);
+          loadTemplateDialog();
+        },
+      }, 'Delete')));
+    const file = h('input', {
+      type: 'file', accept: '.json,application/json', hidden: true,
+      onchange: async () => {
+        try {
+          const data = JSON.parse(await file.files[0].text());
+          if (data?.format !== FILE_FORMAT) throw new Error('That file is not a receipt template.');
+          use(data.name || file.files[0].name, data.elements);
+        } catch (e) {
+          note.textContent = e instanceof SyntaxError ? 'That file is not a receipt template.' : e.message;
+        }
+      },
+    });
+    openDialog('Load template',
+      rows.length
+        ? h('ul', { class: 'template-list' }, ...rows)
+        : h('p', { class: 'none' }, 'No templates saved in this browser yet.'),
+      h('p', { class: 'hint' }, 'Loading replaces the receipt you have open.'),
+      h('div', { class: 'dialog-actions' },
+        h('button', { type: 'button', onclick: () => file.click() }, 'Open a file…'), file),
+      note);
+  }
+
   // Paper edge is a random tear, fixed per load so it does not shift on redraw.
   function tearTop() {
     const points = ['0 100%', '0 9px'];
@@ -220,6 +353,8 @@
 
   $('print').addEventListener('click', print);
   $('disconnect').addEventListener('click', () => link.disconnect());
+  $('save-template').addEventListener('click', saveTemplateDialog);
+  $('load-template').addEventListener('click', loadTemplateDialog);
   link.onchange = () => {
     syncButtons();
     if (!printing) status(link.connected ? 'Connected.' : '');

@@ -162,6 +162,26 @@ button.danger { border-color: var(--error); color: var(--error); }
 .status.error { color: var(--error); }
 .status.ok { color: var(--ok); }
 
+.template-bar { display: flex; gap: 10px; margin-top: 12px; }
+
+.templates {
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+}
+.templates::backdrop { background: rgb(0 0 0 / 0.35); }
+.templates h2 { margin: 0 0 14px; font-size: 16px; }
+.templates button.primary { padding: 7px 14px; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.dialog-foot { display: flex; justify-content: flex-end; }
+.template-list { list-style: none; margin: 0 0 12px; padding: 0; max-height: 50vh; overflow: auto; }
+.template-list li { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.template-list span { flex: 1; overflow-wrap: anywhere; }
+.template-list button { padding: 3px 9px; }
+
 .bytes { margin-top: 14px; font-size: 13px; color: var(--muted); }
 .bytes summary { cursor: pointer; }
 .bytes pre {

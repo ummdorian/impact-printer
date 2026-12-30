@@ -25,6 +25,11 @@
       <span id="status" class="status" role="status"></span>
     </div>
 
+    <div class="template-bar">
+      <button id="save-template" type="button">Save template</button>
+      <button id="load-template" type="button">Load template</button>
+    </div>
+
     <details class="bytes">
       <summary>Bytes to send <span id="byte-count"></span></summary>
       <pre id="bytes"></pre>
@@ -42,6 +47,8 @@
     </section>
   </aside>
 </main>
+
+<dialog id="templates" class="templates"></dialog>
 
 <script src="js/core.js"></script>
 <script src="js/elements.js"></script>
