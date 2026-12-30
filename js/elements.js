@@ -260,8 +260,8 @@
   function headingRows(el, ctx) {
     const [tl, t, tr, l, r, bl, b, br] = (BORDERS[el.border] || BORDERS.line)[1];
     const lines = el.text.split('\n').flatMap(raw => wrap(raw, Math.max(1, ctx.columns - 4)));
-    const width = Math.max(...lines.map(length));
-    const pad = el.center ? ' '.repeat(Math.max(0, Math.floor((ctx.columns - width - 4) / 2))) : '';
+    const width = el.full ? Math.max(1, ctx.columns - 4) : Math.max(...lines.map(length));
+    const pad = el.center && !el.full ? ' '.repeat(Math.max(0, Math.floor((ctx.columns - width - 4) / 2))) : '';
     const middle = lines.map(text => {
       const before = Math.floor((width - length(text)) / 2);
       const body = ' '.repeat(before + 1) + text + ' '.repeat(width - length(text) - before + 1);
@@ -278,7 +278,7 @@
     type: 'heading',
     label: 'Heading',
     hint: 'Text in a box',
-    create: () => ({ text: 'Heading', border: 'line', center: true, reverse: false, tall: false, join: true }),
+    create: () => ({ text: 'Heading', border: 'line', full: false, center: true, reverse: false, tall: false, join: true }),
 
     render(el, ctx, host) {
       const rows = headingRows(el, ctx);
@@ -316,6 +316,7 @@
         }, ...Object.entries(BORDERS).map(([key, [label, chars]]) =>
           h('option', { value: key, selected: key === (el.border in BORDERS ? el.border : 'line') },
             `${label}  ${chars[0]}${chars[1]}${chars[2]}`)))),
+        checkbox('Full width border', el.full, v => ui.update({ full: v }, quiet)),
         checkbox('Centre', el.center, v => ui.update({ center: v }, quiet)),
         checkbox('Reverse field', el.reverse, v => ui.update({ reverse: v }, quiet)),
         checkbox('Double height', el.tall, v => ui.update({ tall: v }, quiet)),
