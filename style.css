@@ -213,6 +213,37 @@ button.danger { border-color: var(--error); color: var(--error); }
   color: var(--muted);
 }
 
+.glyph {
+  width: 1ch;
+  height: calc(1ch * 8 / 6);
+  vertical-align: -0.12em;
+  image-rendering: pixelated;
+}
+.glyph.missing { opacity: 0.45; }
+.el-text > .reverse .glyph { filter: brightness(0) invert(1); }
+.el-pill .glyph, .insert-glyph .glyph { width: 9px; height: 12px; vertical-align: -2px; }
+.insert-glyph { margin-bottom: 12px; }
+.hint.warn { color: var(--error); }
+
+.glyph-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 28px);
+  width: max-content;
+  margin-bottom: 10px;
+  touch-action: none;
+}
+.glyph-grid button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: #fff;
+}
+.glyph-grid button[aria-pressed="true"] { background: var(--ink); }
+.glyph-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.glyph-tools button { padding: 3px 9px; }
+
 .grocery { margin-bottom: 10px; }
 .grocery-row {
   display: flex;

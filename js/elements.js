@@ -1,5 +1,5 @@
 (() => {
-  const { DOTS, MAX_FRAME, register, h, field, petscii, hex, toBase64, fromBase64 } = ImpactPrinter;
+  const { DOTS, MAX_FRAME, CUSTOM_MARK, register, h, field, petscii, hex, toBase64, fromBase64 } = ImpactPrinter;
 
   const checkbox = (label, checked, onchange) =>
     field(label, h('input', { type: 'checkbox', checked, onchange: e => onchange(e.target.checked) }), true);
@@ -13,7 +13,102 @@
     node.style.transform = `scaleX(${sx})`;
   }
 
+  // ---- Custom character --------------------------------------------------
+
+  const GLYPH_COLS = 6;
+  const GLYPH_ROWS = 8;
+  const glyphCache = new Map();
+
+  // cols: one byte per column, bit 0 = top row. null draws the "not defined" stand-in.
+  function glyphImage(cols) {
+    const key = (cols || [0x55, 0x80, 0x01, 0x80, 0x01, 0xaa]).join(',');
+    if (!glyphCache.has(key)) {
+      const canvas = h('canvas', { width: GLYPH_COLS, height: GLYPH_ROWS });
+      const g = canvas.getContext('2d');
+      g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ink');
+      key.split(',').forEach((value, x) => {
+        for (let y = 0; y < GLYPH_ROWS; y++) if (value >> y & 1) g.fillRect(x, y, 1, 1);
+      });
+      glyphCache.set(key, canvas.toDataURL());
+    }
+    return h('img', {
+      class: 'glyph' + (cols ? '' : ' missing'),
+      src: glyphCache.get(key),
+      alt: cols ? 'custom character' : 'custom character, not defined',
+      draggable: false,
+    });
+  }
+
+  const missingNote = () => h('p', { class: 'hint warn' },
+    'No custom character is defined above this. Add a Custom character element before it.');
+
+  function glyphGrid(el, ui) {
+    let paint = null;
+    const set = (cell, x, y, on) => {
+      const cols = el.cols.slice();
+      cols[x] = on ? cols[x] | 1 << y : cols[x] & ~(1 << y);
+      cell.setAttribute('aria-pressed', on);
+      ui.update({ cols }, { receipt: true, editor: false });
+    };
+    const cells = [];
+    for (let y = 0; y < GLYPH_ROWS; y++) {
+      for (let x = 0; x < GLYPH_COLS; x++) {
+        const lit = () => Boolean(el.cols[x] >> y & 1);
+        const cell = h('button', {
+          type: 'button',
+          'aria-label': `Row ${y + 1}, column ${x + 1}`,
+          'aria-pressed': lit(),
+          onpointerdown: e => {
+            e.preventDefault();
+            paint = !lit();
+            set(cell, x, y, paint);
+          },
+          onpointerenter: () => { if (paint !== null && lit() !== paint) set(cell, x, y, paint); },
+          onkeydown: e => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            set(cell, x, y, !lit());
+          },
+        });
+        cells.push(cell);
+      }
+    }
+    return h('div', {
+      class: 'glyph-grid', role: 'group', 'aria-label': 'Character dots',
+      onpointerup: () => { paint = null; },
+      onpointerleave: () => { paint = null; },
+    }, ...cells);
+  }
+
+  const GLYPH_TOOLS = [
+    ['Clear', 'Clear', cols => cols.map(() => 0)],
+    ['Invert', 'Invert', cols => cols.map(v => ~v & 0xff)],
+    ['\u2190', 'Nudge left', cols => [...cols.slice(1), cols[0]]],
+    ['\u2192', 'Nudge right', cols => [cols[cols.length - 1], ...cols.slice(0, -1)]],
+    ['\u2191', 'Nudge up', cols => cols.map(v => v >> 1 | (v & 1) << 7)],
+    ['\u2193', 'Nudge down', cols => cols.map(v => (v << 1 | v >> 7) & 0xff)],
+    ['Flip', 'Flip left to right', cols => cols.slice().reverse()],
+  ];
+
   // ---- Text ---------------------------------------------------------------
+
+  function readText(node) {
+    let text = '';
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) text += child.data;
+      else if (child.nodeName === 'IMG') text += CUSTOM_MARK;
+      else if (child.nodeName === 'BR') text += '\n';
+      else text += readText(child);
+    }
+    return text;
+  }
+
+  function fillText(node, text, ctx) {
+    text.split(CUSTOM_MARK).forEach((part, i) => {
+      if (i) node.append(glyphImage(ctx.custom));
+      if (part) node.append(part);
+    });
+  }
 
   // Saved receipts from before the option existed count as mixed.
   const isMixed = el => el.mixed !== false;
@@ -28,10 +123,10 @@
       const node = h('span', {
         class: el.reverse ? 'reverse' : '',
         spellcheck: false,
-        oninput: () => ui.update({ text: node.textContent }, { receipt: false, editor: true }),
+        oninput: () => ui.update({ text: readText(node) }, { receipt: false, editor: true }),
       });
       node.contentEditable = 'plaintext-only';
-      node.textContent = el.text;
+      fillText(node, el.text, ctx);
       const box = h('div', {
         class: 'el-text' + (isMixed(el) || ctx.lowercase ? '' : ' upper'),
         onclick: e => { if (e.target === box) node.focus(); },
@@ -42,17 +137,28 @@
 
     edit(el, ctx, ui) {
       const quiet = { receipt: true, editor: false };
+      const area = h('textarea', {
+        rows: 5,
+        value: el.text,
+        oninput: () => ui.update({ text: area.value }, quiet),
+      });
       return [
-        field('Text', h('textarea', {
-          rows: 5,
-          value: el.text,
-          oninput: e => ui.update({ text: e.target.value }, quiet),
-        })),
+        field('Text', area),
+        h('button', {
+          type: 'button', class: 'insert-glyph',
+          onclick: () => {
+            area.setRangeText(CUSTOM_MARK, area.selectionStart, area.selectionEnd, 'end');
+            area.focus();
+            ui.update({ text: area.value }, { receipt: true, editor: !ctx.custom });
+          },
+        }, glyphImage(ctx.custom), ' Insert custom character'),
+        el.text.includes(CUSTOM_MARK) && !ctx.custom ? missingNote() : null,
         checkbox('Upper and lower case', isMixed(el), v => ui.update({ mixed: v }, quiet)),
         checkbox('Reverse field', el.reverse, v => ui.update({ reverse: v }, quiet)),
         checkbox('Double height', el.tall, v => ui.update({ tall: v }, quiet)),
         h('p', { class: 'hint' },
-          `${ctx.columns} columns at this point. Add a control code above this block to change it.`),
+          `${ctx.columns} columns at this point. Add a control code above this block to change it. ` +
+          `${CUSTOM_MARK} stands for the custom character defined above this block.`),
       ];
     },
 
@@ -85,6 +191,7 @@
     square: { label: 'Square', glyph: '\u25a0', bytes: [0x12, 0x20, 0x92] },
     circle: { label: 'Circle', glyph: '\u25cb', bytes: [0xd7] },
     triangle: { label: 'Triangle', glyph: '\u25e4', bytes: [0xa9] },
+    custom: { label: 'Custom', glyph: CUSTOM_MARK, bytes: [0x96] },
   };
   const shapeOf = item => SHAPES[item.shape] || SHAPES.square;
 
@@ -127,7 +234,7 @@
       }, '\u2807'),
       h('select', {
         'aria-label': 'Shape',
-        onchange: e => { item.shape = e.target.value; ui.update({}, quiet); },
+        onchange: e => { item.shape = e.target.value; ui.update({}, { receipt: true, editor: true }); },
       }, ...Object.entries(SHAPES).map(([key, shape]) =>
         h('option', { value: key, selected: shape === shapeOf(item) }, `${shape.glyph} ${shape.label}`))),
       h('input', {
@@ -149,7 +256,9 @@
 
     render(el, ctx, host) {
       for (const item of el.items) {
-        const node = h('div', { class: 'el-text upper' }, `${shapeOf(item).glyph} ${item.text}`);
+        const shape = shapeOf(item);
+        const node = h('div', { class: 'el-text upper' },
+          shape === SHAPES.custom ? glyphImage(ctx.custom) : shape.glyph, ` ${item.text}`);
         fitLine(node, ctx);
         host.append(node);
       }
@@ -167,6 +276,7 @@
               { receipt: true, editor: true });
           },
         }, 'Add item'),
+        el.items.some(item => shapeOf(item) === SHAPES.custom) && !ctx.custom ? missingNote() : null,
         h('p', { class: 'hint' }, 'Prints in upper case, because the shapes only exist in that character set.'),
       ];
     },
@@ -186,6 +296,37 @@
       }
       if (ctx.lowercase && lines.length) lines.push([0x11]);
       return lines;
+    },
+  });
+
+  register({
+    type: 'custom',
+    label: 'Custom character',
+    hint: 'Draw a 6 \u00d7 8 character',
+    create: () => ({ cols: [0x7e, 0x42, 0x42, 0x42, 0x7e, 0x00] }),
+
+    render(el, ctx, host) {
+      ctx.custom = el.cols;
+      host.append(h('span', { class: 'el-pill' }, glyphImage(el.cols), ' Custom character defined'));
+    },
+
+    edit(el, ctx, ui) {
+      return [
+        glyphGrid(el, ui),
+        h('div', { class: 'glyph-tools' }, ...GLYPH_TOOLS.map(([text, title, change]) =>
+          h('button', {
+            type: 'button', title, 'aria-label': title,
+            onclick: () => ui.update({ cols: change(el.cols) }, { receipt: true, editor: true }),
+          }, text))),
+        h('p', { class: 'hint' },
+          'The printer holds one custom character. This one applies to everything below it, ' +
+          'until another Custom character element replaces it. Does not print by itself.'),
+      ];
+    },
+
+    encode(el, ctx) {
+      ctx.custom = el.cols;
+      return [[0x95, ...el.cols]];
     },
   });
 

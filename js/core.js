@@ -3,6 +3,9 @@ const ImpactPrinter = (() => {
   // Must match MAX_FRAME in printer_bridge.ino.
   const MAX_FRAME = 120;
 
+  // Stands for the printer's one custom character inside text.
+  const CUSTOM_MARK = '\u25a3';
+
   const types = new Map();
 
   /**
@@ -23,7 +26,7 @@ const ImpactPrinter = (() => {
   }
 
   function newContext() {
-    return { columns: 24, lowercase: false };
+    return { columns: 24, lowercase: false, custom: null };
   }
 
   function h(tag, attrs = {}, ...children) {
@@ -49,7 +52,8 @@ const ImpactPrinter = (() => {
     const out = [];
     for (const ch of text) {
       const c = ch.charCodeAt(0);
-      if (c >= 0x61 && c <= 0x7a) out.push(c - 0x20);
+      if (ch === CUSTOM_MARK) out.push(0x96);
+      else if (c >= 0x61 && c <= 0x7a) out.push(c - 0x20);
       else if (c >= 0x41 && c <= 0x5a) out.push(lowercase ? c + 0x80 : c);
       else if (c >= 0x20 && c <= 0x5f) out.push(c);
       else out.push(0x3f);
@@ -101,5 +105,5 @@ const ImpactPrinter = (() => {
     return Uint8Array.from(atob(text), c => c.charCodeAt(0));
   }
 
-  return { DOTS, MAX_FRAME, types, register, newContext, h, field, petscii, encode, pack, hex, toBase64, fromBase64 };
+  return { DOTS, MAX_FRAME, CUSTOM_MARK, types, register, newContext, h, field, petscii, encode, pack, hex, toBase64, fromBase64 };
 })();

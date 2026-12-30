@@ -85,7 +85,7 @@
       h('button', { type: 'button', title: 'Move down', disabled: index === elements.length - 1, onclick: () => move(1) }, '↓'),
       h('button', { type: 'button', title: 'Duplicate', onclick: duplicate }, 'Copy'),
       h('button', { type: 'button', class: 'danger', onclick: remove }, 'Delete'));
-    editor.replaceChildren(head, ...def.edit(el, contexts.get(el.id) || newContext(), uiFor(el)));
+    editor.replaceChildren(head, ...def.edit(el, contexts.get(el.id) || newContext(), uiFor(el)).filter(Boolean));
   }
 
   function renderBytes() {
