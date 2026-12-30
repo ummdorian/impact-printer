@@ -216,7 +216,7 @@
   }
 
   function replaceElements(list) {
-    if (!Array.isArray(list)) throw new Error('That file is not a receipt template.');
+    if (!Array.isArray(list)) throw new Error('That file is not a receipt design.');
     elements = structuredClone(list).filter(el => el && types.has(el.type));
     elements.forEach((el, i) => { el.id = i + 1; });
     nextId = elements.length + 1;
@@ -236,14 +236,23 @@
 
   function saveTemplateDialog() {
     const note = h('p', { class: 'hint', role: 'status' });
-    const name = h('input', { type: 'text', value: lastTemplate, placeholder: 'Template name' });
+    const name = h('input', { type: 'text', value: lastTemplate, placeholder: 'Design name' });
     const named = () => {
       const value = name.value.trim();
-      if (!value) note.textContent = 'Give the template a name first.';
+      if (!value) note.textContent = 'Give the design a name first.';
       return value;
     };
-    openDialog('Save template',
+    const existing = Object.keys(readTemplates()).sort((x, y) => x.localeCompare(y));
+    const picker = existing.length && ImpactPrinter.field('Or overwrite a saved design', h('select', {
+      onchange: e => {
+        if (e.target.value) name.value = e.target.value;
+        note.textContent = '';
+      },
+    }, h('option', { value: '' }, 'Choose a design…'),
+      ...existing.map(value => h('option', { value, selected: value === lastTemplate }, value))));
+    openDialog('Save design',
       ImpactPrinter.field('Name', name),
+      picker || null,
       h('div', { class: 'dialog-actions' },
         h('button', {
           type: 'button', class: 'primary',
@@ -299,7 +308,7 @@
       h('button', {
         type: 'button', class: 'danger',
         onclick: () => {
-          if (!confirm(`Delete the template "${name}"?`)) return;
+          if (!confirm(`Delete the design "${name}"?`)) return;
           const rest = readTemplates();
           delete rest[name];
           writeTemplates(rest);
@@ -311,17 +320,17 @@
       onchange: async () => {
         try {
           const data = JSON.parse(await file.files[0].text());
-          if (data?.format !== FILE_FORMAT) throw new Error('That file is not a receipt template.');
+          if (data?.format !== FILE_FORMAT) throw new Error('That file is not a receipt design.');
           use(data.name || file.files[0].name, data.elements);
         } catch (e) {
-          note.textContent = e instanceof SyntaxError ? 'That file is not a receipt template.' : e.message;
+          note.textContent = e instanceof SyntaxError ? 'That file is not a receipt design.' : e.message;
         }
       },
     });
-    openDialog('Load template',
+    openDialog('Load design',
       rows.length
         ? h('ul', { class: 'template-list' }, ...rows)
-        : h('p', { class: 'none' }, 'No templates saved in this browser yet.'),
+        : h('p', { class: 'none' }, 'No designs saved in this browser yet.'),
       h('p', { class: 'hint' }, 'Loading replaces the receipt you have open.'),
       h('div', { class: 'dialog-actions' },
         h('button', { type: 'button', onclick: () => file.click() }, 'Open a file…'), file),
