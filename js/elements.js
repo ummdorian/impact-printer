@@ -169,9 +169,12 @@
     ui.update({ text: area.value }, { receipt: true, editor: false });
   }
 
+  let showExtras = false;
+
   function charPalette(el, ctx, area, ui) {
+    const shown = [...charset.palette, ...(showExtras ? charset.extras : []), CUSTOM_MARK];
     return h('div', { class: 'char-palette', role: 'group', 'aria-label': 'Insert character' },
-      ...[...charset.palette, CUSTOM_MARK].map(ch => {
+      ...shown.map(ch => {
         const img = charImage(ch, ctx);
         const name = ch === CUSTOM_MARK ? 'Custom character' : charset.specials.get(ch).name;
         return h('button', {
@@ -222,6 +225,13 @@
         field('Text', area),
         h('p', { class: 'field-label' }, 'Insert character'),
         charPalette(el, ctx, area, ui),
+        h('button', {
+          type: 'button', class: 'more-chars', 'aria-expanded': showExtras,
+          onclick: () => {
+            showExtras = !showExtras;
+            ui.update({}, { receipt: false, editor: true });
+          },
+        }, showExtras ? 'Hide line and block variants' : 'Show line and block variants'),
         el.text.includes(CUSTOM_MARK) && !ctx.custom ? missingNote() : null,
         checkbox('Reverse field', el.reverse, v => ui.update({ reverse: v }, quiet)),
         checkbox('Double height', el.tall, v => ui.update({ tall: v }, quiet)),
