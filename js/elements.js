@@ -1,5 +1,5 @@
 (() => {
-  const { DOTS, MAX_FRAME, CUSTOM_MARK, register, h, field, petscii, hex, toBase64, fromBase64 } = ImpactPrinter;
+  const { DOTS, MAX_FRAME, CUSTOM_MARK, register, h, field, petscii, hex, toBase64, fromBase64, charset } = ImpactPrinter;
 
   const checkbox = (label, checked, onchange) =>
     field(label, h('input', { type: 'checkbox', checked, onchange: e => onchange(e.target.checked) }), true);
@@ -20,7 +20,7 @@
   const glyphCache = new Map();
 
   // cols: one byte per column, bit 0 = top row. null draws the "not defined" stand-in.
-  function glyphImage(cols) {
+  function glyphImage(cols, ch = CUSTOM_MARK) {
     const key = (cols || [0x55, 0x80, 0x01, 0x80, 0x01, 0xaa]).join(',');
     if (!glyphCache.has(key)) {
       const canvas = h('canvas', { width: GLYPH_COLS, height: GLYPH_ROWS });
@@ -31,12 +31,14 @@
       });
       glyphCache.set(key, canvas.toDataURL());
     }
-    return h('img', {
+    const img = h('img', {
       class: 'glyph' + (cols ? '' : ' missing'),
       src: glyphCache.get(key),
-      alt: cols ? 'custom character' : 'custom character, not defined',
+      alt: ch === CUSTOM_MARK ? (cols ? 'custom character' : 'custom character, not defined') : charset.specials.get(ch).name,
       draggable: false,
     });
+    img.dataset.ch = ch;
+    return img;
   }
 
   const missingNote = () => h('p', { class: 'hint warn' },
@@ -92,32 +94,106 @@
 
   // ---- Text ---------------------------------------------------------------
 
+  const charImage = (ch, ctx) =>
+    (ch === CUSTOM_MARK ? glyphImage(ctx.custom) : glyphImage(charset.specials.get(ch).cols, ch));
+  const isDrawn = ch => ch === CUSTOM_MARK || charset.specials.has(ch);
+
   function readText(node) {
     let text = '';
     for (const child of node.childNodes) {
       if (child.nodeType === Node.TEXT_NODE) text += child.data;
-      else if (child.nodeName === 'IMG') text += CUSTOM_MARK;
+      else if (child.nodeName === 'IMG') text += child.dataset.ch || CUSTOM_MARK;
       else if (child.nodeName === 'BR') text += '\n';
       else text += readText(child);
     }
     return text;
   }
 
+  // Printer symbols are drawn as dot pictures; everything else stays text.
   function fillText(node, text, ctx) {
-    text.split(CUSTOM_MARK).forEach((part, i) => {
-      if (i) node.append(glyphImage(ctx.custom));
-      if (part) node.append(part);
-    });
+    let run = '';
+    for (const ch of text) {
+      if (!isDrawn(ch)) {
+        run += ch;
+        continue;
+      }
+      if (run) node.append(run);
+      run = '';
+      node.append(charImage(ch, ctx));
+    }
+    if (run) node.append(run);
   }
 
-  // Saved receipts from before the option existed count as mixed.
-  const isMixed = el => el.mixed !== false;
+  const baseSet = ctx => (ctx.lowercase ? 2 : 1);
+
+  // Lines of text as byte arrays, each ending in a carriage return.
+  function encodeLines(lines, ctx, { tall = false, reverse = false } = {}) {
+    const out = [];
+    let set = baseSet(ctx);
+    for (const text of lines) {
+      const line = charset.encodeLine(text, baseSet(ctx), reverse);
+      set = line.set;
+      out.push([
+        ...(tall ? [0x9b] : []),
+        ...(reverse ? [0x12] : []),
+        ...line.bytes,
+        ...(reverse ? [0x92] : []),
+        0x0d,
+      ]);
+    }
+    if (set !== baseSet(ctx)) out.push([charset.SET_CODE[baseSet(ctx)]]);
+    return out;
+  }
+
+  const wrap = (text, width) => text.match(new RegExp(`.{1,${width}}`, 'gu')) || [''];
+
+  function insertChar(el, ch, ctx, area, ui) {
+    const active = document.activeElement;
+    const onReceipt = active?.isContentEditable && active.closest('.el')?.dataset.id === String(el.id);
+    const selection = getSelection();
+    if (onReceipt && selection.rangeCount && active.contains(selection.anchorNode)) {
+      const range = selection.getRangeAt(0);
+      range.deleteContents();
+      const img = charImage(ch, ctx);
+      range.insertNode(img);
+      range.setStartAfter(img);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      area.value = readText(active);
+      ui.update({ text: area.value }, { receipt: false, editor: false });
+      return;
+    }
+    const at = active === area ? [area.selectionStart, area.selectionEnd] : [area.value.length, area.value.length];
+    area.setRangeText(ch, at[0], at[1], 'end');
+    ui.update({ text: area.value }, { receipt: true, editor: false });
+  }
+
+  function charPalette(el, ctx, area, ui) {
+    return h('div', { class: 'char-palette', role: 'group', 'aria-label': 'Insert character' },
+      ...[...charset.palette, CUSTOM_MARK].map(ch => {
+        const img = charImage(ch, ctx);
+        const name = ch === CUSTOM_MARK ? 'Custom character' : charset.specials.get(ch).name;
+        return h('button', {
+          type: 'button', title: name, 'aria-label': name,
+          // Keeps the cursor where it is, on the receipt or in the text box.
+          onmousedown: e => e.preventDefault(),
+          onclick: () => insertChar(el, ch, ctx, area, ui),
+        }, img);
+      }));
+  }
 
   register({
     type: 'text',
     label: 'Text',
     hint: 'Lines of characters',
-    create: () => ({ text: 'Hello world', mixed: true, reverse: false, tall: false }),
+    create: () => ({ text: 'Hello world', reverse: false, tall: false }),
+
+    // "mixed: false" used to mean print in capitals.
+    migrate(el) {
+      if (el.mixed === false) el.text = el.text.toUpperCase();
+      delete el.mixed;
+    },
 
     render(el, ctx, host, ui) {
       const node = h('span', {
@@ -128,7 +204,7 @@
       node.contentEditable = 'plaintext-only';
       fillText(node, el.text, ctx);
       const box = h('div', {
-        class: 'el-text' + (isMixed(el) || ctx.lowercase ? '' : ' upper'),
+        class: 'el-text',
         onclick: e => { if (e.target === box) node.focus(); },
       }, node);
       fitLine(box, ctx, el.tall ? 2 : 1);
@@ -144,54 +220,30 @@
       });
       return [
         field('Text', area),
-        h('button', {
-          type: 'button', class: 'insert-glyph',
-          onclick: () => {
-            area.setRangeText(CUSTOM_MARK, area.selectionStart, area.selectionEnd, 'end');
-            area.focus();
-            ui.update({ text: area.value }, { receipt: true, editor: !ctx.custom });
-          },
-        }, glyphImage(ctx.custom), ' Insert custom character'),
+        h('p', { class: 'field-label' }, 'Insert character'),
+        charPalette(el, ctx, area, ui),
         el.text.includes(CUSTOM_MARK) && !ctx.custom ? missingNote() : null,
-        checkbox('Upper and lower case', isMixed(el), v => ui.update({ mixed: v }, quiet)),
         checkbox('Reverse field', el.reverse, v => ui.update({ reverse: v }, quiet)),
         checkbox('Double height', el.tall, v => ui.update({ tall: v }, quiet)),
         h('p', { class: 'hint' },
           `${ctx.columns} columns at this point. Add a control code above this block to change it. ` +
-          `${CUSTOM_MARK} stands for the custom character defined above this block.`),
+          'Capitals, lower case and symbols can be mixed freely.'),
       ];
     },
 
     encode(el, ctx) {
-      const lines = [];
-      const switched = isMixed(el) && !ctx.lowercase;
-      const lowercase = isMixed(el) || ctx.lowercase;
-      for (const raw of el.text.split('\n')) {
-        const parts = raw.match(new RegExp(`.{1,${ctx.columns}}`, 'gu')) || [''];
-        for (const part of parts) {
-          lines.push([
-            ...(el.tall ? [0x9b] : []),
-            ...(switched ? [0x11] : []),
-            ...(el.reverse ? [0x12] : []),
-            ...petscii(part, lowercase),
-            ...(el.reverse ? [0x92] : []),
-            0x0d,
-          ]);
-        }
-      }
-      if (switched) lines.push([0x91]);
-      return lines;
+      const lines = el.text.split('\n').flatMap(raw => wrap(raw, ctx.columns));
+      return encodeLines(lines, ctx, el);
     },
   });
 
   // ---- Grocery list -------------------------------------------------------
 
-  // Codes are from the upper case/graphics set; the manual's chart has no hollow square.
   const SHAPES = {
-    square: { label: 'Square', glyph: '\u25a0', bytes: [0x12, 0x20, 0x92] },
-    circle: { label: 'Circle', glyph: '\u25cb', bytes: [0xd7] },
-    triangle: { label: 'Triangle', glyph: '\u25e4', bytes: [0xa9] },
-    custom: { label: 'Custom', glyph: CUSTOM_MARK, bytes: [0x96] },
+    square: { label: 'Square', glyph: '\u2588' },
+    circle: { label: 'Circle', glyph: '\u25cb' },
+    triangle: { label: 'Triangle', glyph: '\u25e4' },
+    custom: { label: 'Custom', glyph: CUSTOM_MARK },
   };
   const shapeOf = item => SHAPES[item.shape] || SHAPES.square;
 
@@ -252,13 +304,18 @@
     type: 'grocery',
     label: 'Grocery list',
     hint: 'Items with a shape',
-    create: () => ({ items: [{ shape: 'square', text: 'MILK' }, { shape: 'square', text: 'EGGS' }] }),
+    create: () => ({ cased: true, items: [{ shape: 'square', text: 'Milk' }, { shape: 'square', text: 'Eggs' }] }),
+
+    // Lists without "cased" were always printed in capitals.
+    migrate(el) {
+      if (!el.cased) el.items.forEach(item => { item.text = item.text.toUpperCase(); });
+      el.cased = true;
+    },
 
     render(el, ctx, host) {
       for (const item of el.items) {
-        const shape = shapeOf(item);
-        const node = h('div', { class: 'el-text upper' },
-          shape === SHAPES.custom ? glyphImage(ctx.custom) : shape.glyph, ` ${item.text}`);
+        const node = h('div', { class: 'el-text' });
+        fillText(node, `${shapeOf(item).glyph} ${item.text}`, ctx);
         fitLine(node, ctx);
         host.append(node);
       }
@@ -277,25 +334,13 @@
           },
         }, 'Add item'),
         el.items.some(item => shapeOf(item) === SHAPES.custom) && !ctx.custom ? missingNote() : null,
-        h('p', { class: 'hint' }, 'Prints in upper case, because the shapes only exist in that character set.'),
       ];
     },
 
     encode(el, ctx) {
-      const width = ctx.columns - 2;
-      const lines = [];
-      for (const item of el.items) {
-        const parts = item.text.match(new RegExp(`.{1,${width}}`, 'gu')) || [''];
-        parts.forEach((part, n) => lines.push([
-          ...(ctx.lowercase ? [0x91] : []),
-          ...(n ? [0x20] : shapeOf(item).bytes),
-          0x20,
-          ...petscii(part, false),
-          0x0d,
-        ]));
-      }
-      if (ctx.lowercase && lines.length) lines.push([0x11]);
-      return lines;
+      const lines = el.items.flatMap(item =>
+        wrap(item.text, ctx.columns - 2).map((part, n) => `${n ? ' ' : shapeOf(item).glyph} ${part}`));
+      return encodeLines(lines, ctx);
     },
   });
 
@@ -342,6 +387,8 @@
     { code: 17, name: 'Upper/lower case set', apply: c => { c.lowercase = true; } },
     { code: 18, name: 'Reverse field on' },
     { code: 20, name: 'Back space' },
+    { code: 21, name: '32 column, undocumented alternate', apply: c => { c.columns = 32; } },
+    { code: 22, name: '40 column, undocumented alternate (garbled in testing)', apply: c => { c.columns = 40; } },
     { code: 129, name: '32 column, plus adjustment', apply: c => { c.columns = 32; } },
     { code: 130, name: '32 column, minus adjustment', apply: c => { c.columns = 32; } },
     { code: 131, name: '40 column, plus adjustment', apply: c => { c.columns = 40; } },

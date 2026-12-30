@@ -25,13 +25,18 @@
   function load() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if (Array.isArray(saved)) return saved.filter(el => types.has(el.type));
+      if (Array.isArray(saved)) return saved.filter(el => types.has(el.type)).map(migrate);
     } catch (e) {}
     return [
       { id: 1, type: 'text', text: 'IMPACT PRINTER', reverse: false, tall: true },
       { id: 2, type: 'text', text: 'HELLO WORLD', reverse: false, tall: false },
       { id: 3, type: 'feed', lines: 3 },
     ];
+  }
+
+  function migrate(el) {
+    types.get(el.type).migrate?.(el);
+    return el;
   }
 
   function save() {
@@ -217,7 +222,7 @@
 
   function replaceElements(list) {
     if (!Array.isArray(list)) throw new Error('That file is not a receipt design.');
-    elements = structuredClone(list).filter(el => el && types.has(el.type));
+    elements = structuredClone(list).filter(el => el && types.has(el.type)).map(migrate);
     elements.forEach((el, i) => { el.id = i + 1; });
     nextId = elements.length + 1;
     selectedId = null;

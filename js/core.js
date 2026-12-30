@@ -17,6 +17,7 @@ const ImpactPrinter = (() => {
    *                             ui.update(patch, {receipt, editor}) saves
    *                             and redraws the named sides
    *   encode(el, ctx)        -> array of byte arrays; may change ctx
+   *   migrate(el)            -> optional; upgrades an element saved by an older version
    * }
    * Each byte array is kept whole within one frame, so a code and its
    * parameters must share one. ctx is the printer state at that element.
